@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>Beatdrops_AI - Ring Escape</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #07070b;
+      color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 12px;
+    }
+    canvas {
+      width: 360px;
+      height: 640px;
+      border-radius: 16px;
+      box-shadow: 0 0 40px rgba(0, 245, 255, 0.15);
+      background: #050508;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      max-width: 420px;
+    }
+    button, input {
+      background: #141420;
+      color: #fff;
+      border: 1px solid #2e2e45;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; background: #1f2438; }
+    button:hover { background: #2c3452; }
+  </style>
+</head>
+<body>
+  <canvas id="c" width="1080" height="1920"></canvas>
+  <div class="controls">
+    <button id="toggle">Start / Pause</button>
+    <button id="reset">Reset</button>
+    <label>Count <input id="countInput" type="number" value="2500" style="width:76px" /></label>
+    <label>Speed <input id="speedInput" type="range" min="8" max="24" value="15" /></label>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+
+    let audioCtx = null;
+    const scale = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
+    let noteIdx = 0;
+
+    function playHitSound() {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.value = scale[noteIdx % scale.length];
+      noteIdx++;
+      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.12);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.13);
+    }
+
+    const ringCount = 6;
+    const baseRadius = 250;
+    const ringGap = 58;
+    const gapSize = 0.55; // radians
+
+    let rings = [];
+    let ball = {};
+    let counter = 2500;
+    let running = false;
+    let trail = [];
+
+    function initSim() {
+      counter = Math.max(1, parseInt(document.getElementById("countInput").value, 10) || 2500);
+      const speed = parseFloat(document.getElementById("speedInput").value) || 15;
+      rings = Array.from({ length: ringCount }, (_, i) => ({
+        r: baseRadius + i * ringGap,
+        angle: i * 0.7,
+        rotSpeed: (i % 2 === 0 ? 1 : -1) * (0.008 + i * 0.0015),
+        hue: (i * 45 + 180) % 360,
+        broken: false
+      }));
+      const angle = Math.random() * Math.PI * 2;
+      ball = {
+        x: cx,
+        y: cy - 60,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        r: 18
+      };
+      trail = [];
+    }
+
+    function normalizeAngle(a) {
+      let res = a % (Math.PI * 2);
+      if (res < 0) res += Math.PI * 2;
+      return res;
+    }
+
+    function angleDiff(a, b) {
+      let d = normalizeAngle(a) - normalizeAngle(b);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d);
+    }
+
+    function step() {
+      if (running) {
+        ball.vy += 0.28; // gravity
+        ball.x += ball.vx;
+        ball.y += ball.vy;
+
+        trail.push({ x: ball.x, y: ball.y });
+        if (trail.length > 26) trail.shift();
+
+        const dx = ball.x - cx;
+        const dy = ball.y - cy;
+        const dist = Math.hypot(dx, dy);
+        const ballAngle = Math.atan2(dy, dx);
+
+        for (const ring of rings) {
+          ring.angle += ring.rotSpeed;
+          if (ring.broken) continue;
+
+          if (dist + ball.r >= ring.r && dist - ball.r <= ring.r + 14) {
+            const diff = angleDiff(ballAngle, ring.angle);
+            if (diff < gapSize / 2) {
+              ring.broken = true;
+              playHitSound();
+            } else {
+              const nx = dx / (dist || 1);
+              const ny = dy / (dist || 1);
+              const dot = ball.vx * nx + ball.vy * ny;
+              if (dot > 0) {
+                ball.vx -= 2 * dot * nx;
+                ball.vy -= 2 * dot * ny;
+                ball.x = cx + nx * (ring.r - ball.r - 1);
+                ball.y = cy + ny * (ring.r - ball.r - 1);
+                counter = Math.max(0, counter - 1);
+                playHitSound();
+              }
+            }
+          }
+        }
+      }
+
+      // Draw
+      ctx.fillStyle = "rgba(5, 5, 8, 0.28)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Trail
+      for (let i = 0; i < trail.length; i++) {
+        const p = trail[i];
+        const alpha = (i + 1) / trail.length;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ball.r * alpha * 0.85, 0, Math.PI * 2);
+        ctx.fillStyle = `hsla(190, 100%, 65%, ${alpha * 0.45})`;
+        ctx.fill();
+      }
+
+      // Rings
+      ctx.lineWidth = 14;
+      for (const ring of rings) {
+        if (ring.broken) continue;
+        const start = ring.angle + gapSize / 2;
+        const end = ring.angle + Math.PI * 2 - gapSize / 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ring.r, start, end);
+        ctx.strokeStyle = `hsl(${ring.hue}, 95%, 60%)`;
+        ctx.stroke();
+      }
+
+      // Center counter
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "900 112px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(counter), cx, cy);
+
+      // Ball
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+
+      requestAnimationFrame(step);
+    }
+
+    document.getElementById("toggle").addEventListener("click", async () => {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      running = !running;
+    });
+
+    document.getElementById("reset").addEventListener("click", () => {
+      running = false;
+      ctx.fillStyle = "#050508";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      initSim();
+    });
+
+    initSim();
+    step();
+  </script>
+</body>
+</html>
